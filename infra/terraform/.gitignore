@@ -1,0 +1,7 @@
+# Local provider cache and state - never committed.
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log
+# Keep .terraform.lock.hcl (committed to pin provider versions).

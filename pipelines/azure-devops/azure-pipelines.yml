@@ -1,0 +1,92 @@
+# ADO pipeline: build & test -> build & push image -> terraform deploy.
+# Authenticates to Azure via the 'azure-ka' service connection (workload identity
+# federation / OIDC), so no secrets are stored in the pipeline.
+
+trigger:
+  branches:
+    include:
+      - main
+
+variables:
+  azureServiceConnection: azure-ka
+  acrName: crkadev
+  acrLoginServer: crkadev.azurecr.io
+  imageRepository: ka-api
+  dockerfile: src/KnowledgeAssistant.Api/Dockerfile
+  tfWorkingDir: infra/terraform
+  vmImage: ubuntu-latest
+
+stages:
+  - stage: build
+    displayName: Build & test
+    jobs:
+      - job: build
+        pool:
+          vmImage: $(vmImage)
+        steps:
+          - task: UseDotNet@2
+            inputs:
+              packageType: sdk
+              version: 10.0.x
+          - script: dotnet build KnowledgeAssistant.slnx -c Release
+            displayName: Build
+          - script: dotnet test KnowledgeAssistant.slnx -c Release --no-build
+            displayName: Test
+
+  - stage: image
+    displayName: Build & push image
+    dependsOn: build
+    jobs:
+      - job: docker
+        pool:
+          vmImage: $(vmImage)
+        steps:
+          - task: AzureCLI@2
+            displayName: Build and push to ACR
+            inputs:
+              azureSubscription: $(azureServiceConnection)
+              scriptType: bash
+              scriptLocation: inlineScript
+              inlineScript: |
+                set -e
+                az acr login --name $(acrName)
+                docker build \
+                  -t $(acrLoginServer)/$(imageRepository):$(Build.BuildId) \
+                  -t $(acrLoginServer)/$(imageRepository):latest \
+                  -f $(dockerfile) .
+                docker push $(acrLoginServer)/$(imageRepository):$(Build.BuildId)
+                docker push $(acrLoginServer)/$(imageRepository):latest
+
+  - stage: deploy
+    displayName: Terraform deploy
+    dependsOn: image
+    jobs:
+      - job: terraform
+        pool:
+          vmImage: $(vmImage)
+        steps:
+          - task: AzureCLI@2
+            displayName: Terraform apply
+            inputs:
+              azureSubscription: $(azureServiceConnection)
+              scriptType: bash
+              scriptLocation: inlineScript
+              addSpnToEnvironment: true
+              inlineScript: |
+                set -e
+                TF_VERSION=1.17.3
+                curl -sSfLo tf.zip "https://releases.hashicorp.com/terraform/${TF_VERSION}/terraform_${TF_VERSION}_linux_amd64.zip"
+                unzip -o tf.zip -d "$(Agent.TempDirectory)/tfbin" > /dev/null
+                export PATH="$(Agent.TempDirectory)/tfbin:$PATH"
+
+                # Hand the service connection's OIDC token to the azurerm provider.
+                export ARM_USE_OIDC=true
+                export ARM_SUBSCRIPTION_ID="$(az account show --query id -o tsv)"
+                export ARM_TENANT_ID="$tenantId"
+                export ARM_CLIENT_ID="$servicePrincipalId"
+                export ARM_OIDC_TOKEN="$idToken"
+
+                cd "$(tfWorkingDir)"
+                terraform init
+                terraform apply -auto-approve \
+                  -var="api_image=$(acrLoginServer)/$(imageRepository):$(Build.BuildId)"
