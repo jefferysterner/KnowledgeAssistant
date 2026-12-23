@@ -26,29 +26,6 @@ resource "azurerm_application_insights" "main" {
   tags                = var.tags
 }
 
-resource "azurerm_container_registry" "main" {
-  name                = "cr${var.project}${var.environment}" # crkadev
-  resource_group_name = azurerm_resource_group.main.name
-  location            = azurerm_resource_group.main.location
-  sku                 = "Basic"
-  admin_enabled       = false
-  tags                = var.tags
-}
-
-# App identity: lets the Container App pull from ACR without stored credentials.
-resource "azurerm_user_assigned_identity" "app" {
-  name                = "id-${local.suffix}"
-  resource_group_name = azurerm_resource_group.main.name
-  location            = azurerm_resource_group.main.location
-  tags                = var.tags
-}
-
-resource "azurerm_role_assignment" "acr_pull" {
-  scope                = azurerm_container_registry.main.id
-  role_definition_name = "AcrPull"
-  principal_id         = azurerm_user_assigned_identity.app.principal_id
-}
-
 resource "azurerm_container_app_environment" "main" {
   name                       = "cae-${local.suffix}"
   resource_group_name        = azurerm_resource_group.main.name
@@ -64,16 +41,8 @@ resource "azurerm_container_app" "api" {
   revision_mode                = "Single"
   tags                         = var.tags
 
-  identity {
-    type         = "UserAssigned"
-    identity_ids = [azurerm_user_assigned_identity.app.id]
-  }
-
-  registry {
-    server   = azurerm_container_registry.main.login_server
-    identity = azurerm_user_assigned_identity.app.id
-  }
-
+  # Image is a public GHCR package, so it pulls anonymously - no registry block,
+  # no managed identity, no pull secret.
   ingress {
     external_enabled = true
     target_port      = 8080
@@ -101,7 +70,4 @@ resource "azurerm_container_app" "api" {
       }
     }
   }
-
-  # ACR pull permission must exist before the app tries a private image pull.
-  depends_on = [azurerm_role_assignment.acr_pull]
 }
