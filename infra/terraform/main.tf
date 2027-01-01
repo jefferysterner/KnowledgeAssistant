@@ -2,16 +2,16 @@ locals {
   suffix = "${var.project}-${var.environment}" # e.g. ka-dev
 }
 
-resource "azurerm_resource_group" "main" {
-  name     = "rg-${local.suffix}"
-  location = var.location
-  tags     = var.tags
+# Resource group is created during bootstrap (az) so the deploy identity can be scoped
+# to it rather than the whole subscription. Terraform deploys into it, doesn't own it.
+data "azurerm_resource_group" "main" {
+  name = "rg-${local.suffix}"
 }
 
 resource "azurerm_log_analytics_workspace" "main" {
   name                = "log-${local.suffix}"
-  resource_group_name = azurerm_resource_group.main.name
-  location            = azurerm_resource_group.main.location
+  resource_group_name = data.azurerm_resource_group.main.name
+  location            = data.azurerm_resource_group.main.location
   sku                 = "PerGB2018"
   retention_in_days   = 30
   tags                = var.tags
