@@ -8,7 +8,7 @@ terraform {
     }
   }
 
-  # Remote state in Azure Storage. Bootstrapped once by scripts/bootstrap-tfstate.ps1.
+  # Remote state in Azure Storage. Bootstrapped once by scripts/bootstrap.ps1.
   # Auth is via AAD (az login locally, OIDC in the pipeline) rather than account keys.
   backend "azurerm" {
     resource_group_name  = "rg-ka-tfstate"
